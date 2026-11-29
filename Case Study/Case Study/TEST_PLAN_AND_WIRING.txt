@@ -1,0 +1,81 @@
+APPLICATION 1 - SMART HOUSE: ROOM CLIMATE AND WINDOW
+
+PIN MAP (ATmega328P, 16 MHz)
+DHT22 DATA -> PD0
+LCD RS -> PD1 (changed from original PB1 to free Servo's OC1A)
+Ultrasonic TRIG -> PD2
+Ultrasonic ECHO -> PD3
+Push button -> PD4, other side GND (internal pull-up enabled)an PWM -> PD6 / OC0A
+Error LED -> PD7 through series resistor
+Servo signal -> PB1 / OC1A
+LCD EN -> PB2
+LCD D4 -> PB3
+LCD D5 -> PC2
+LCD D6 -> PC0
+LCD D7 -> PC1
+
+TIMER PLAN
+Timer0: Fan PWM, Fast PWM, non-inverting, prescaler 64 => 976.6 Hz
+Timer1: Servo hardware PWM, Fast PWM mode 14, prescaler 8, TOP=39999 => 50 Hz
+Timer2: Ultrasonic pulse-width measurement in polling mode, prescaler 8 (0.5 us/tick)
+No interrupts used in drivers.
+
+WIRING NOTES
+- HC-SR04: VCC to +5V, GND to GND, TRIG to PD2, ECHO to PD3.
+- DHT22 DATA to PD0; use pull-up (commonly 4.7k-10k) to +5V if the module does not already include one.
+- Button from PD4 to GND. Internal pull-up is enabled in firmware.
+- LED from PD7 through current-limiting resistor (e.g. 220-330 ohm) to GND.
+- Servo signal to PB1/OC1A. Power servo from suitable external supply; connect supply ground to MCU ground.
+- DC fan/motor through appropriate MOSFET/transistor driver, not directly from MCU pin. Use flyback protection for inductive load as appropriate. PWM input/gate from PD6. Common ground required.
+- LCD wiring: RS PD1, EN PB2, D4 PB3, D5 PC2, D6 PC0, D7 PC1. LCD power and contrast wiring as usual.
+
+TASK 2 TEST RECORD TEMPLATE (fill in measured results)
+Button debounce:
+Press count: 10
+Expected mode changes: 10
+Observed raw edges: ______
+Observed mode changes: ______
+Pass: exactly one mode change per press.
+
+Ultrasonic calibration:
+Reference 10 cm | raw target expected ~11.5 cm | corrected expected 10.0 cm | measured: ______
+Reference 20 cm | raw target expected ~21.5 cm | corrected expected 20.0 cm | measured: ______
+Reference 30 cm | raw target expected ~31.5 cm | corrected expected 30.0 cm | measured: ______
+Spike test (one of five samples forced to 400 cm): median result: ______
+Pass: corrected distance within +/-0.5 cm and spike changes result by <0.5 cm.
+
+DHT22 calibration and average:
+Reference 24.0 C | raw target 22.5 C | corrected expected 24.0 C | measured: ______
+Reference 30.0 C | raw target 28.5 C | corrected expected 30.0 C | measured: ______
+Reference 36.0 C | raw target 34.5 C | corrected expected 36.0 C | measured: ______
+5 C step, reads to settle: ______ (expected 4 reads)
+Failed read holds last valid: Yes/No
+Pass: corrected temperature within +/-0.5 C, settles in four reads, invalid holds last.
+
+Temperature band test sequence: 26, 29, 31, 35, 31, 29, 27 C
+Expected outputs by band (fan%, window degrees):
+Band 0 (<28): 0%, 0 degrees
+Band 1 (28 to <30): 30%, 30 degrees
+Band 2 (30 to <33): 60%, 60 degrees
+Band 3 (>=33): 90%, 90 degrees
+Hysteresis downward thresholds: 27.5 C, 29.5 C, 32.5 C.
+Measured output sequence: ______
+Pass: matches band table; down transitions occur 0.5 C below boundary.
+
+Interlock:
+Object at 10 cm (corrected below 15 cm): Fan 0%, Window 0 degrees in AUTO and MANUAL.
+Pass: acts within one control cycle.
+
+TASK 3 PROTEUS VALIDATION
+- Build the same circuit and load the compiled HEX into ATmega328P.
+- Confirm processor clock is 16 MHz.
+- Button bounce: use a digital pattern generator with five transitions within 10 ms; expected one mode toggle.
+- Set Ultrasonic model to target 10, 20, 30 cm (raw model values per test calibration) and compare median/corrected outputs with Task 2.
+- Set DHT22 model to 22.5, 28.5, 34.5 C and verify filtered +1.5 C readings; test invalid/checksum where model supports it.
+- Test sequence 26, 29, 31, 35, 31, 29, 27 C and verify fan duty and servo angle, including hysteresis.
+- Place obstruction at 10 cm and test both modes; outputs must be fan off/window closed.
+- Scope PD6 fan PWM (approximately 976.6 Hz) and PB1 servo pulses (50 Hz; 1.0 ms at 0 degrees and 1.5 ms at 90 degrees).
+- Thermal-feedback emulation: decrease DHT model temperature by 1 C every 10 seconds while fan duty >0; verify stepping down bands with hysteresis.
+
+CAVEAT
+This code bundle is a draft implementation and was not compiled with AVR-GCC in this environment. Verify compilation, Proteus model pin behavior, and timing before hardware use. The DHT22 and ultrasonic drivers are polling-based; simulation timing may need adjustment to the exact Proteus sensor models.
