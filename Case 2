@@ -1,0 +1,255 @@
+#define F_CPU 16000000UL
+
+#include <avr/io.h>
+#include <util/delay.h>
+#include <stdint.h>
+
+#include "LCD.h"
+#include "Button.h"
+#include "Ultrasonic.h"
+#include "DHT22.h"
+#include "PWM.h"
+#include "Servo.h"
+#include "LED.h"
+
+/* Constants */
+#define CONTROL_PERIOD_MS  2000
+
+#define ITEM_PRESENT_LIMIT 12.0f
+#define ITEM_ABSENT_LIMIT  15.0f
+
+#define TEMP_CALIBRATION   1.5f
+#define DIST_CALIBRATION   1.5f
+
+#define LOCKED_ANGLE       0
+#define UNLOCKED_ANGLE     90
+
+#define MANUAL_FAN         60
+
+/* Global Variables */
+uint8_t manual_mode = 0;
+uint8_t fan_band = 0;
+uint8_t item_present = 0;
+
+float temp_samples[4];
+uint8_t temp_index = 0;
+uint8_t temp_count = 0;
+
+float last_valid_temp = 25.0f;
+
+
+/* Check Button During Waiting */
+void WaitAndCheckButton(uint16_t duration_ms)
+{
+	while(duration_ms--)
+	{
+		if(Button_Update())
+		{
+			manual_mode = !manual_mode;
+		}
+
+		_delay_ms(1);
+	}
+}
+
+
+/* Moving Average */
+float Temperature_Average(float new_temp)
+{
+	float sum = 0;
+
+	temp_samples[temp_index] = new_temp;
+
+	temp_index = (temp_index + 1) % 4;
+
+	if(temp_count < 4)
+	temp_count++;
+
+	for(uint8_t i = 0; i < temp_count; i++)
+	{
+		sum += temp_samples[i];
+	}
+
+	return sum / temp_count;
+}
+
+
+/* Temperature Hysteresis */
+void Temperature_UpdateBand(float temp)
+{
+	while(fan_band < 3)
+	{
+		if((fan_band == 0 && temp >= 20) ||
+		(fan_band == 1 && temp >= 24) ||
+		(fan_band == 2 && temp >= 28))
+		{
+			fan_band++;
+		}
+		else
+		break;
+	}
+
+	while(fan_band > 0)
+	{
+		if((fan_band == 3 && temp < 27.5f) ||
+		(fan_band == 2 && temp < 23.5f) ||
+		(fan_band == 1 && temp < 19.5f))
+		{
+			fan_band--;
+		}
+		else
+		break;
+	}
+}
+
+
+/* Get Fan Speed */
+uint8_t Fan_GetPercent(void)
+{
+	if(fan_band == 0)
+	return 0;
+
+	else if(fan_band == 1)
+	return 40;
+
+	else if(fan_band == 2)
+	return 70;
+
+	else
+	return 100;
+}
+
+
+/* Detect Item */
+void Item_UpdateState(float distance)
+{
+	if(distance < ITEM_PRESENT_LIMIT)
+	item_present = 1;
+
+	else if(distance >= ITEM_ABSENT_LIMIT)
+	item_present = 0;
+}
+
+
+/* Display on LCD */
+void LCD_Display(float temp, uint8_t fan, uint8_t angle)
+{
+	LCD_SetCursor(0, 0);
+
+	LCD_String("T:");
+	LCD_Number((int16_t)temp);
+	LCD_String("C F:");
+	LCD_Number(fan);
+	LCD_String("%   ");
+
+	LCD_SetCursor(1, 0);
+
+	if(manual_mode)
+	LCD_String("MANUAL");
+	else
+	LCD_String("AUTO");
+
+	LCD_String(" I:");
+
+	if(item_present)
+	LCD_Char('Y');
+	else
+	LCD_Char('N');
+
+	LCD_String(" L:");
+	LCD_Number(angle);
+	LCD_String(" ");
+}
+
+
+/* MAIN */
+int main(void)
+{
+	float temperature, humidity;
+	float distance;
+
+	uint8_t fan;
+	uint8_t lock_angle;
+
+	/* Initialize Drivers */
+	LCD_Init();
+	Button_Init();
+	Ultrasonic_Init();
+	dht22_init();
+	PWM_Init();
+	Servo_Init();
+	LED_Init();
+
+	PWM_SetPercent(0);
+	Servo_SetAngle(LOCKED_ANGLE);
+
+	LCD_Clear();
+
+	while(1)
+	{
+		/* 1. Read Ultrasonic */
+		if(Ultrasonic_ReadMedianCm(&distance))
+		{
+			distance -= DIST_CALIBRATION;
+
+			if(distance < 0)
+			distance = 0;
+
+			Item_UpdateState(distance);
+		}
+
+
+		/* 2. Read Temperature */
+		if(dht22_read(&temperature, &humidity))
+		{
+			last_valid_temp =
+			Temperature_Average(temperature)
+			+ TEMP_CALIBRATION;
+
+			Temperature_UpdateBand(last_valid_temp);
+
+			LED_Off();
+		}
+		else
+		{
+			LED_On();
+		}
+
+
+		/* 3. AUTO / MANUAL */
+		if(manual_mode)
+		{
+			lock_angle = LOCKED_ANGLE;
+			fan = MANUAL_FAN;
+		}
+		else
+		{
+			if(item_present)
+			lock_angle = LOCKED_ANGLE;
+			else
+			lock_angle = UNLOCKED_ANGLE;
+
+			fan = Fan_GetPercent();
+		}
+
+
+		/* 4. Safety Interlock */
+		if(lock_angle == UNLOCKED_ANGLE)
+		{
+			fan = 0;
+		}
+
+
+		/* 5. Control Outputs */
+		PWM_SetPercent(fan);
+		Servo_SetAngle(lock_angle);
+
+
+		/* 6. Display */
+		LCD_Display(last_valid_temp, fan, lock_angle);
+
+
+		/* 7. Wait and Check Button */
+		WaitAndCheckButton(CONTROL_PERIOD_MS);
+	}
+}
